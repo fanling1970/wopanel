@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文件管理 - my-panel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    background: #f5f5f5; color: rgba(0,0,0,.88); font-size: 14px;
+  }
+  .topbar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: #fff; padding: 12px 20px; border-bottom: 1px solid #f0f0f0;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar h1 { font-size: 17px; font-weight: 600; margin-right: 8px; }
+  .topbar select, .topbar button, .topbar input {
+    height: 32px; padding: 0 12px; border: 1px solid #d9d9d9; border-radius: 6px;
+    background: #fff; font-size: 14px; outline: none;
+  }
+  .topbar button { cursor: pointer; }
+  .topbar button:hover { border-color: #1677ff; color: #1677ff; }
+  .topbar button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
+  .topbar button.primary:hover { background: #4096ff; }
+  .wrap { max-width: 1200px; margin: 16px auto; padding: 0 16px; }
+  .panel { background: #fff; border-radius: 8px; border: 1px solid #f0f0f0; overflow: hidden; }
+  .pathbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 10px 16px; border-bottom: 1px solid #f0f0f0; background: #fafafa;
+    font-size: 13px; min-height: 42px;
+  }
+  .pathbar .seg { color: #1677ff; cursor: pointer; }
+  .pathbar .seg:hover { text-decoration: underline; }
+  .pathbar .sep { color: rgba(0,0,0,.25); }
+  .pathbar .cur { color: rgba(0,0,0,.88); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 16px; border-bottom: 1px solid #f5f5f5; }
+  th { color: rgba(0,0,0,.45); font-weight: 500; background: #fafafa; font-size: 13px; }
+  tbody tr:hover { background: #f5f9ff; }
+  td.name { cursor: default; }
+  td.name .icon { margin-right: 8px; }
+  td.name a { color: rgba(0,0,0,.88); text-decoration: none; cursor: pointer; }
+  td.name a:hover { color: #1677ff; }
+  td.size, td.time { color: rgba(0,0,0,.45); font-size: 13px; white-space: nowrap; }
+  td.ops { white-space: nowrap; }
+  td.ops a { color: #1677ff; cursor: pointer; margin-right: 12px; font-size: 13px; }
+  td.ops a.danger { color: #ff4d4f; margin-right: 0; }
+  .empty { padding: 48px 0; text-align: center; color: rgba(0,0,0,.35); }
+  .err { padding: 16px; color: #ff4d4f; }
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none;
+    align-items: center; justify-content: center; z-index: 100;
+  }
+  .modal {
+    background: #fff; border-radius: 8px; width: min(860px, 92vw); max-height: 84vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid #f0f0f0; font-weight: 600;
+  }
+  .modal header .close { cursor: pointer; color: rgba(0,0,0,.45); font-size: 18px; border: none; background: none; }
+  .modal pre {
+    margin: 0; padding: 16px; overflow: auto; flex: 1;
+    font-family: Consolas, Menlo, monospace; font-size: 13px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-all; background: #fafafa;
+  }
+  .toast {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    background: #fff; border-radius: 8px; box-shadow: 0 6px 16px rgba(0,0,0,.08);
+    padding: 9px 16px; z-index: 200; display: none; max-width: 80vw;
+  }
+  .toast.err { color: #ff4d4f; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <h1>文件管理</h1>
+  <select id="mount" title="挂载点">
+    <option value="local:host">主机目录</option>
+    <option value="local:dpanel">面板数据目录</option>
+  </select>
+  <button id="btn-up">上级目录</button>
+  <button id="btn-refresh">刷新</button>
+  <button id="btn-mkdir" class="primary">新建目录</button>
+</div>
+<div class="wrap">
+  <div class="panel">
+    <div class="pathbar" id="pathbar"></div>
+    <table>
+      <thead>
+        <tr><th style="width:46%">名称</th><th style="width:18%">大小</th><th style="width:22%">修改时间</th><th>操作</th></tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none">没有内容</div>
+    <div class="err" id="err" style="display:none"></div>
+  </div>
+</div>
+
+<div class="modal-mask" id="viewer">
+  <div class="modal">
+    <header><span id="viewer-title">查看文件</span><button class="close" id="viewer-close">✕</button></header>
+    <pre id="viewer-body"></pre>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var API_BASE = '/dpanel/api';
+
+  function getToken() {
+    var t = localStorage.getItem('dpanel-token') || '';
+    if (t.charAt(0) === '"') { try { t = JSON.parse(t); } catch (e) { /* keep raw */ } }
+    return t;
+  }
+
+  function apiBase() {
+    if (window.BASE_URL) return window.BASE_URL + API_BASE;
+    var p = window.location.pathname || '';
+    var i = p.indexOf('/static/asset/');
+    if (i >= 0) return p.slice(0, i) + '/api';
+    return API_BASE;
+  }
+
+  function apiPost(path, data, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', apiBase() + path, true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    var token = getToken();
+    if (token) xhr.setRequestHeader('X-DPanel-Authorization', 'Bearer ' + token);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      var body = null;
+      try { body = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
+      if (xhr.status >= 200 && xhr.status < 300) cb(null, body);
+      else {
+        var msg = (body && (body.message || body.error)) || ('请求失败 HTTP ' + xhr.status);
+        if (typeof msg !== 'string') msg = JSON.stringify(msg);
+        cb(new Error(msg));
+      }
+    };
+    xhr.send(JSON.stringify(data || {}));
+  }
+
+  function humanSize(size) {
+    var n = Number(size) || 0;
+    if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+
+  function fmtTime(item) {
+    var v = item.modTime || item.modifyTime || item.mtime || item.time;
+    if (!v) return '-';
+    if (typeof v === 'number') {
+      try { return new Date(v > 1e12 ? v : v * 1000).toLocaleString(); } catch (e) { return '-'; }
+    }
+    return String(v).replace('T', ' ').replace(/\.\d+Z?$/, '');
+  }
+
+  function joinPath(base, name) {
+    base = String(base || '').replace(/\/+$/, '');
+    return (base + '/' + name).replace(/\/{2,}/g, '/');
+  }
+
+  function toast(msg, isErr) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast' + (isErr ? ' err' : '');
+    t.style.display = 'block';
+    clearTimeout(t.__timer);
+    t.__timer = setTimeout(function () { t.style.display = 'none'; }, 2600);
+  }
+
+  var mountSel = document.getElementById('mount');
+  var tbody = document.getElementById('tbody');
+  var emptyEl = document.getElementById('empty');
+  var errEl = document.getElementById('err');
+  var pathbar = document.getElementById('pathbar');
+  var currentPath = '';
+  var loading = false;
+
+  function mountPoint() { return mountSel.value; }
+
+  function showError(msg) {
+    emptyEl.style.display = 'none';
+    errEl.textContent = msg;
+    errEl.style.display = 'block';
+  }
+
+  function renderPath(path, rootDirs) {
+    pathbar.innerHTML = '';
+    if (rootDirs && rootDirs.length) {
+      rootDirs.forEach(function (rd) {
+        var a = document.createElement('span');
+        a.className = 'seg';
+        a.textContent = rd;
+        a.title = '跳转到 ' + rd;
+        a.onclick = function () { load(rd); };
+        pathbar.appendChild(a);
+      });
+    }
+    var parts = String(path || '').split('/').filter(function (s) { return s !== ''; });
+    var acc = '';
+    if (String(path || '').charAt(0) === '/') {
+      var rootSeg = document.createElement('span');
+      rootSeg.className = 'seg';
+      rootSeg.textContent = '/';
+      rootSeg.onclick = function () { load('/'); };
+      pathbar.appendChild(rootSeg);
+    }
+    parts.forEach(function (seg, idx) {
+      acc += '/' + seg;
+      var target = acc;
+      var sep = document.createElement('span');
+      sep.className = 'sep';
+      sep.textContent = '/';
+      pathbar.appendChild(sep);
+      var a = document.createElement('span');
+      if (idx === parts.length - 1) {
+        a.className = 'cur';
+        a.textContent = seg;
+      } else {
+        a.className = 'seg';
+        a.textContent = seg;
+        a.onclick = function () { load(target); };
+      }
+      pathbar.appendChild(a);
+    });
+  }
+
+  function makeRow(item) {
+    var tr = document.createElement('tr');
+    var abs = String(item.path || '') || joinPath(currentPath, item.name);
+
+    var tdName = document.createElement('td');
+    tdName.className = 'name';
+    var icon = document.createElement('span');
+    icon.className = 'icon';
+    icon.textContent = item.isDir ? '📁' : '📄';
+    tdName.appendChild(icon);
+    if (item.isDir) {
+      var a = document.createElement('a');
+      a.textContent = item.name;
+      a.onclick = function () { load(abs); };
+      tdName.appendChild(a);
+    } else {
+      tdName.appendChild(document.createTextNode(item.name));
+    }
+    tr.appendChild(tdName);
+
+    var tdSize = document.createElement('td');
+    tdSize.className = 'size';
+    tdSize.textContent = item.isDir ? '-' : humanSize(item.size);
+    tr.appendChild(tdSize);
+
+    var tdTime = document.createElement('td');
+    tdTime.className = 'time';
+    tdTime.textContent = fmtTime(item);
+    tr.appendChild(tdTime);
+
+    var tdOps = document.createElement('td');
+    tdOps.className = 'ops';
+    if (!item.isDir) {
+      var aView = document.createElement('a');
+      aView.textContent = '查看';
+      aView.onclick = function () { viewFile(abs, item.name); };
+      tdOps.appendChild(aView);
+      var aDown = document.createElement('a');
+      aDown.textContent = '下载';
+      aDown.onclick = function () { downloadFile([abs], item.name); };
+      tdOps.appendChild(aDown);
+    }
+    var aDel = document.createElement('a');
+    aDel.className = 'danger';
+    aDel.textContent = '删除';
+    aDel.onclick = function () { deleteEntry(abs, item.name, item.isDir); };
+    tdOps.appendChild(aDel);
+    tr.appendChild(tdOps);
+
+    return tr;
+  }
+
+  function load(path) {
+    if (loading) return;
+    loading = true;
+    errEl.style.display = 'none';
+    tbody.innerHTML = '';
+    emptyEl.style.display = 'none';
+    pathbar.innerHTML = '<span style="color:rgba(0,0,0,.35)">加载中…</span>';
+    apiPost('/common/explorer/get-path-list', { mountPoint: mountPoint(), path: path || '' }, function (err, res) {
+      loading = false;
+      if (err) { showError('读取目录失败：' + err.message); return; }
+      var data = (res && res.data) || {};
+      currentPath = data.currentPath || path || '/';
+      renderPath(currentPath, data.rootDirs);
+      var list = data.list || [];
+      if (!list.length) { emptyEl.style.display = 'block'; return; }
+      list.forEach(function (item) { tbody.appendChild(makeRow(item)); });
+    });
+  }
+
+  function viewFile(abs, name) {
+    apiPost('/common/explorer/get-content', { mountPoint: mountPoint(), file: abs }, function (err, res) {
+      if (err) { toast('查看失败：' + err.message, true); return; }
+      var data = (res && res.data) || {};
+      var content = data.content !== undefined ? data.content : (data.Content !== undefined ? data.Content : '');
+      document.getElementById('viewer-title').textContent = name + '（' + humanSize((content || '').length) + '）';
+      document.getElementById('viewer-body').textContent = content;
+      document.getElementById('viewer').style.display = 'flex';
+    });
+  }
+
+  function downloadFile(paths, name) {
+    toast('开始下载 ' + name + ' …');
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', apiBase() + '/common/explorer/export', true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    var token = getToken();
+    if (token) xhr.setRequestHeader('X-DPanel-Authorization', 'Bearer ' + token);
+    xhr.responseType = 'blob';
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        var blob = xhr.response;
+        if (blob.type && blob.type.indexOf('json') >= 0) {
+          var reader = new FileReader();
+          reader.onload = function () {
+            try { toast('下载失败：' + (JSON.parse(reader.result).message || '未知错误'), true); }
+            catch (e) { toast('下载失败', true); }
+          };
+          reader.readAsText(blob);
+          return;
+        }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      } else {
+        toast('下载失败 HTTP ' + xhr.status, true);
+      }
+    };
+    xhr.send(JSON.stringify({ mountPoint: mountPoint(), fileList: paths }));
+  }
+
+  function deleteEntry(abs, name, isDir) {
+    var tip = '确定删除' + (isDir ? '目录' : '文件') + '「' + name + '」吗？' + (isDir ? '（目录内容将一并删除）' : '');
+    if (!window.confirm(tip)) return;
+    apiPost('/common/explorer/delete', { mountPoint: mountPoint(), fileList: [abs] }, function (err) {
+      if (err) { toast('删除失败：' + err.message, true); return; }
+      toast('已删除');
+      load(currentPath);
+    });
+  }
+
+  function mkdir() {
+    var name = window.prompt('请输入新目录名称');
+    if (!name || !name.trim()) return;
+    name = name.trim();
+    if (name === '/' || name.indexOf('*') >= 0) { toast('目录名称不合法', true); return; }
+    apiPost('/common/explorer/mkdir', { mountPoint: mountPoint(), dstPath: joinPath(currentPath, name) }, function (err) {
+      if (err) { toast('创建失败：' + err.message, true); return; }
+      toast('目录已创建');
+      load(currentPath);
+    });
+  }
+
+  document.getElementById('btn-up').onclick = function () {
+    if (!currentPath || currentPath === '/') return;
+    var parent = currentPath.replace(/\/+$/, '').replace(/\/[^\/]*$/, '');
+    load(parent || '/');
+  };
+  document.getElementById('btn-refresh').onclick = function () { load(currentPath); };
+  document.getElementById('btn-mkdir').onclick = mkdir;
+  mountSel.onchange = function () { load(''); };
+  document.getElementById('viewer-close').onclick = function () {
+    document.getElementById('viewer').style.display = 'none';
+  };
+  document.getElementById('viewer').onclick = function (e) {
+    if (e.target === this) this.style.display = 'none';
+  };
+
+  if (!getToken()) {
+    showError('未登录或登录已过期，请先登录面板后重新打开本页面。');
+  } else {
+    load('');
+  }
+})();
+</script>
+</body>
+</html>
