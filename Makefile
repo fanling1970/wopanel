@@ -126,7 +126,7 @@ endif
 
 _REPO_ALI := registry.cn-hangzhou.aliyuncs.com/dpanel/$(_REPO_NAME)
 _REPO_HUB := dpanel/$(_REPO_NAME)
-_REPO_GHCR := ghcr.io/fanling1970/my-panel
+_REPO_GHCR := ghcr.io/fanling1970/wopanel
 
 define _GET_TAGS
     $(strip \
