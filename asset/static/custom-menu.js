@@ -66,7 +66,8 @@
     }
   }
 
-  function openFiles() {
+  // 兜底覆盖层（原生「目录」按钮不可用时使用）
+  function openOverlay() {
     if (overlay) return;
     var hr = horizontalRoot();
     var top = hr ? Math.max(0, Math.round(hr.getBoundingClientRect().bottom)) : 0;
@@ -104,30 +105,63 @@
   };
   window.addEventListener('popstate', closeFiles);
 
-  /* ---------- 操作台跳转：优先触发原有菜单项点击，其次 pushState ---------- */
+  /* ---------- 操作台跳转：统一走 pushState + popstate（已验证可用） ---------- */
 
   function goConsole() {
-    var lis = document.querySelectorAll('li.ant-menu-item, li.ant-menu-submenu');
-    for (var i = 0; i < lis.length; i++) {
-      var li = lis[i];
-      if (li.hasAttribute(MARK)) continue;
-      if (CONSOLE_TITLES.indexOf(getItemText(li)) >= 0) {
-        li.click();
-        return;
-      }
-    }
     var target = uiBase() + '/home/host';
     try {
       window.history.pushState({}, '', target);
       window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
       setTimeout(function () {
-        if (overlay === null && window.location.pathname.indexOf('/home/host') < 0) {
+        if (window.location.pathname.indexOf('/home/host') < 0) {
           window.location.href = target;
         }
       }, 600);
     } catch (e) {
       window.location.href = target;
     }
+  }
+
+  /* ---------- 文件管理：优先触发原生「目录」按钮（原生抽屉，可最大化） ---------- */
+
+  function findDirButton() {
+    var els = document.querySelectorAll('button, .ant-btn');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.offsetHeight === 0 && el.offsetWidth === 0) continue;
+      if ((el.textContent || '').trim() === '目录') return el;
+    }
+    return null;
+  }
+
+  function openFiles() {
+    var btn = findDirButton();
+    if (btn) {
+      btn.click();
+      return;
+    }
+    // 不在操作台页：先跳过去，再轮询等原生按钮出现
+    var target = uiBase() + '/home/host';
+    if (window.location.pathname.indexOf('/home/host') < 0) {
+      try {
+        window.history.pushState({}, '', target);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      } catch (e) {
+        window.location.href = target;
+      }
+    }
+    var tries = 0;
+    var poll = setInterval(function () {
+      tries += 1;
+      var b = findDirButton();
+      if (b) {
+        clearInterval(poll);
+        b.click();
+      } else if (tries > 25) {
+        clearInterval(poll);
+        openOverlay();
+      }
+    }, 200);
   }
 
   /* ---------- 隐藏不需要的菜单项 ---------- */
