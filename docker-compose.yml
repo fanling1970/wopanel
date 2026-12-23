@@ -1,0 +1,24 @@
+version: "3.8"
+
+services:
+  my-panel:
+    image: ghcr.io/fanling1970/my-panel:latest
+    container_name: my-panel
+    restart: unless-stopped
+    # 宿主机 PID 命名空间，供 nsenter 进入宿主机 Shell
+    pid: host
+    privileged: true
+    network_mode: host
+    volumes:
+      # Docker 套接字，用于管理容器
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 数据持久化目录
+      - /opt/my-panel:/dpanel
+      # 宿主机根目录挂载，供文件管理器浏览宿主机文件
+      # 注意：如需挂载传播（容器启动后新挂载的盘也能看到），
+      # 需先在宿主机执行 mount --make-rshared / 并改为 /:/host:rslave
+      - /:/host
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      - "8080:8080"
